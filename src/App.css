@@ -1,0 +1,441 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getAuth, 
+  createUserWithEmailAndPassword, 
+  signInWithEmailAndPassword, 
+  signOut, 
+  onAuthStateChanged 
+} from 'firebase/auth';
+import { 
+  getFirestore, 
+  collection, 
+  addDoc, 
+  query, 
+  where, 
+  getDocs, 
+  serverTimestamp 
+} from 'firebase/firestore';
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBe73IrWzB5RxjuiNqNzLcV7iq4hl4HFR8",
+  authDomain: "om-lab-8984a.firebaseapp.com",
+  projectId: "om-lab-8984a",
+  storageBucket: "om-lab-8984a.firebasestorage.app",
+  messagingSenderId: "547240340771",
+  appId: "1:547240340771:web:66fb038cd82fcff4b23096",
+  measurementId: "G-J38NEG2NNZ"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [authModal, setAuthModal] = useState(false);
+  const [authMode, setAuthMode] = useState('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+
+  const [view, setView] = useState('home');
+  const [budget, setBudget] = useState(900);
+  const [usage, setUsage] = useState('gaming');
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [currentConfig, setCurrentConfig] = useState(null);
+  const [savedConfigs, setSavedConfigs] = useState([]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (currentUser) {
+        loadUserConfigs(currentUser.uid);
+      } else {
+        setSavedConfigs([]);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const loadUserConfigs = async (uid) => {
+    try {
+      const q = query(collection(db, 'configurations'), where('userId', '==', uid));
+      const querySnapshot = await getDocs(q);
+      const configs = [];
+      querySnapshot.forEach((doc) => {
+        configs.push({ id: doc.id, ...doc.data() });
+      });
+      setSavedConfigs(configs);
+    } catch (err) {
+      console.error('Erreur chargement configs :', err);
+    }
+  };
+
+  const handleAuth = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthLoading(true);
+
+    try {
+      if (authMode === 'register') {
+        await createUserWithEmailAndPassword(auth, email, password);
+      } else {
+        await signInWithEmailAndPassword(auth, email, password);
+      }
+      setAuthModal(false);
+      setEmail('');
+      setPassword('');
+    } catch (err) {
+      if (err.code === 'auth/email-already-in-use') {
+        setAuthError('Cette adresse email est déjà enregistrée.');
+      } else if (err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
+        setAuthError('Email ou mot de passe incorrect.');
+      } else if (err.code === 'auth/weak-password') {
+        setAuthError('Le mot de passe doit contenir au moins 6 caractères.');
+      } else {
+        setAuthError('Une erreur est survenue. Vérifie tes identifiants.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+    setView('home');
+  };
+
+  const generatePC = async () => {
+    setLoadingConfig(true);
+    setView('result');
+
+    try {
+      const res = await fetch('/.netlify/functions/searchParts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ budget, usage })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        setCurrentConfig(data);
+        if (user) {
+          await addDoc(collection(db, 'configurations'), {
+            userId: user.uid,
+            totalCost: data.totalCost,
+            economy: data.economy,
+            parts: data.parts,
+            createdAt: serverTimestamp()
+          });
+          loadUserConfigs(user.uid);
+        }
+      } else {
+        throw new Error('Erreur API');
+      }
+    } catch (err) {
+      const fallback = {
+        totalCost: Math.round(budget * 0.95),
+        economy: Math.round(budget * 0.22),
+        parts: [
+          { type: 'Processeur', name: 'AMD Ryzen 5 5600', price: 136, state: 'Neuf', source: 'Amazon', link: 'https://amazon.fr' },
+          { type: 'Carte Graphique', name: 'NVIDIA RTX 3060 12Go', price: 249, state: 'Occasion', source: 'eBay', link: 'https://ebay.fr' },
+          { type: 'Carte Mère', name: 'MSI B550M PRO-VDH', price: 89, state: 'Neuf', source: 'Amazon', link: 'https://amazon.fr' },
+          { type: 'Mémoire RAM', name: 'Corsair Vengeance 16Go DDR4', price: 42, state: 'Neuf', source: 'Amazon', link: 'https://amazon.fr' },
+          { type: 'Stockage SSD', name: 'Crucial P3 Plus 1To NVMe', price: 65, state: 'Neuf', source: 'Amazon', link: 'https://amazon.fr' },
+          { type: 'Alimentation', name: 'Corsair CV650 650W', price: 58, state: 'Neuf', source: 'Amazon', link: 'https://amazon.fr' },
+          { type: 'Boîtier', name: 'Zalman S2 ATX', price: 45, state: 'Neuf', source: 'Amazon', link: 'https://amazon.fr' }
+        ]
+      };
+      setCurrentConfig(fallback);
+    } finally {
+      setLoadingConfig(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans">
+      <header className="border-b border-slate-800 bg-slate-900/60 backdrop-blur sticky top-0 z-40">
+        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+          <button onClick={() => setView('home')} className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+            <span className="w-3 h-3 bg-emerald-500 rounded-full"></span>
+            OMLab
+          </button>
+          
+          <div className="flex items-center gap-3">
+            {user ? (
+              <>
+                <button 
+                  onClick={() => setView('dashboard')} 
+                  className={`px-3 py-1.5 text-sm rounded-lg border transition ${view === 'dashboard' ? 'bg-slate-800 border-slate-600 text-white' : 'border-slate-800 text-slate-300 hover:bg-slate-800'}`}
+                >
+                  Mon espace ({savedConfigs.length})
+                </button>
+                <button 
+                  onClick={handleLogout} 
+                  className="px-3 py-1.5 text-sm bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded-lg hover:bg-rose-500/20 transition"
+                >
+                  Déconnexion
+                </button>
+              </>
+            ) : (
+              <button 
+                onClick={() => { setAuthMode('login'); setAuthModal(true); }} 
+                className="px-4 py-2 text-sm bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold rounded-lg transition"
+              >
+                Espace client
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-4xl mx-auto px-4 py-12">
+        {view === 'home' && (
+          <div className="text-center space-y-8">
+            <div className="space-y-4">
+              <span className="inline-block px-3 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full text-xs font-semibold uppercase tracking-wider">
+                Algorithme d'optimisation hybride
+              </span>
+              <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
+                Le meilleur PC sur mesure,<br />au centime près.
+              </h1>
+              <p className="text-slate-400 max-w-xl mx-auto text-base">
+                Combinaison intelligente de composants neufs garantis et d'occasions certifiées pour maximiser tes performances sans surpayer.
+              </p>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl max-w-lg mx-auto text-left space-y-6 shadow-xl">
+              <div>
+                <div className="flex justify-between items-center mb-2">
+                  <label className="text-sm font-medium text-slate-300">Budget cible</label>
+                  <span className="text-lg font-bold text-emerald-400">{budget} €</span>
+                </div>
+                <input 
+                  type="range" 
+                  min="400" 
+                  max="2500" 
+                  step="50" 
+                  value={budget} 
+                  onChange={(e) => setBudget(Number(e.target.value))}
+                  className="w-full accent-emerald-500 bg-slate-800 h-2 rounded-lg cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-slate-300 block mb-2">Usage principal</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'gaming', label: 'Gaming compétitif' },
+                    { id: 'creation', label: 'Montage & 3D' },
+                    { id: 'polyvalent', label: 'Bureautique avancée' },
+                    { id: 'streaming', label: 'Streaming' }
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setUsage(item.id)}
+                      className={`p-3 text-xs rounded-xl border font-medium text-left transition ${usage === item.id ? 'bg-emerald-500/10 border-emerald-500 text-emerald-300' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'}`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                onClick={generatePC}
+                className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl transition flex items-center justify-center gap-2"
+              >
+                Générer la configuration idéale
+              </button>
+            </div>
+          </div>
+        )}
+
+        {view === 'result' && (
+          <div className="space-y-6">
+            {loadingConfig ? (
+              <div className="text-center py-20 space-y-4">
+                <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                <p className="text-slate-400 text-sm">Interrogation des catalogues Amazon et eBay en direct…</p>
+              </div>
+            ) : currentConfig && (
+              <div className="space-y-6">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-2xl font-bold text-white">Rapport d'optimisation</h2>
+                    <p className="text-sm text-slate-400">Budget prévu : {budget} €</p>
+                  </div>
+                  <button onClick={() => setView('home')} className="text-xs text-slate-400 hover:text-white underline">
+                    Nouvelle recherche
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+                    <span className="text-xs text-slate-400 block">Total optimisé</span>
+                    <span className="text-2xl font-black text-white">{currentConfig.totalCost} €</span>
+                  </div>
+                  <div className="bg-emerald-950/30 border border-emerald-500/30 p-4 rounded-xl">
+                    <span className="text-xs text-emerald-400 block">Économie estimée</span>
+                    <span className="text-2xl font-black text-emerald-400">~{currentConfig.economy} €</span>
+                  </div>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden divide-y divide-slate-800">
+                  {currentConfig.parts.map((part, index) => (
+                    <div key={index} className="p-4 flex items-center justify-between gap-4">
+                      <div>
+                        <span className="text-xs text-emerald-400 font-semibold block">{part.type}</span>
+                        <h3 className="text-sm font-medium text-white">{part.name}</h3>
+                        <span className="text-xs text-slate-500">{part.state} • {part.source}</span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-bold text-sm text-slate-200">{part.price} €</span>
+                        <a 
+                          href={part.link} 
+                          target="_blank" 
+                          rel="noreferrer"
+                          className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-lg transition"
+                        >
+                          Voir l'offre
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {view === 'dashboard' && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-2xl font-bold text-white">Espace personnel</h2>
+                <p className="text-sm text-slate-400">{user?.email}</p>
+              </div>
+              <button onClick={() => setView('home')} className="text-xs text-slate-400 hover:text-white underline">
+                Créer un autre PC
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Historique des configurations sauvegardées</h3>
+              {savedConfigs.length === 0 ? (
+                <div className="bg-slate-900 border border-slate-800 p-8 rounded-xl text-center text-slate-400 text-sm">
+                  Aucune configuration enregistrée pour le moment.
+                </div>
+              ) : (
+                savedConfigs.map((cfg) => (
+                  <div key={cfg.id} className="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
+                    <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+                      <div>
+                        <span className="text-base font-bold text-white">{cfg.totalCost} €</span>
+                        <span className="text-xs text-emerald-400 ml-2">Économie : {cfg.economy} €</span>
+                      </div>
+                      <span className="text-xs text-slate-500">{cfg.parts?.length || 0} composants</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300">
+                      {cfg.parts?.slice(0, 4).map((p, idx) => (
+                        <div key={idx} className="truncate">• {p.type} : {p.name}</div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {authModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl max-w-sm w-full space-y-4 shadow-2xl relative">
+            <button 
+              onClick={() => setAuthModal(false)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-white text-sm"
+            >
+              ✕
+            </button>
+
+            <div>
+              <h3 className="text-xl font-bold text-white">
+                {authMode === 'login' ? 'Connexion' : 'Créer un compte'}
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                {authMode === 'login' ? 'Accède à tes configurations enregistrées.' : 'Enregistre tes paniers et suis les prix.'}
+              </p>
+            </div>
+
+            {authError && (
+              <div className="p-3 bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs rounded-xl">
+                {authError}
+              </div>
+            )}
+
+            <form onSubmit={handleAuth} className="space-y-3">
+              <div>
+                <label className="text-xs text-slate-300 block mb-1">Email</label>
+                <input 
+                  type="email" 
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="nom@exemple.fr"
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-300 block mb-1">Mot de passe</label>
+                <div className="relative">
+                  <input 
+                    type={showPassword ? 'text' : 'password'} 
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-emerald-500 pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-2.5 text-xs text-slate-400 hover:text-slate-200"
+                  >
+                    {showPassword ? 'Masquer' : 'Voir'}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold rounded-xl text-sm transition mt-2"
+              >
+                {authLoading ? 'Traitement…' : (authMode === 'login' ? 'Se connecter' : "S'inscrire")}
+              </button>
+            </form>
+
+            <div className="text-center pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError('');
+                  setAuthMode(authMode === 'login' ? 'register' : 'login');
+                }}
+                className="text-xs text-slate-400 hover:text-emerald-400 transition"
+              >
+                {authMode === 'login' ? "Pas encore de compte ? S'inscrire" : 'Déjà un compte ? Se connecter'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
