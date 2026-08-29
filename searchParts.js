@@ -29,18 +29,19 @@ export async function onRequestPost(context) {
     };
 
     const searchEbayPart = async (token, keyword, categoryId, fallbackPrice, fallbackName) => {
-      // Lien de repli ultra-ciblé sur la France (condition Occasion 3000)
-      const fallbackLink = `https://www.ebay.fr/sch/i.html?_nkw=${encodeURIComponent(keyword)}&LH_ItemCondition=3000&_salic=71`;
+      // Lien direct ciblé sur la France en euros (salic=71, currency=EUR)
+      const fallbackLink = `https://www.ebay.fr/sch/i.html?_nkw=${encodeURIComponent(keyword)}&LH_ItemCondition=3000&_salic=71&_fcid=71`;
       
       if (!token) return { name: fallbackName, price: fallbackPrice, link: fallbackLink, state: 'Occasion (France)', source: 'eBay' };
 
       try {
-        // FILTRE STRICT : Occasion (3000) + Localisation article en France (FR)
-        const url = `https://api.ebay.com/buy/browse/v1/item_summary/search?q=${encodeURIComponent(keyword)}&category_ids=${categoryId}&filter=conditionIds:{3000},itemLocationCountry:FR&limit=5`;
+        // FILTRE STRICT : Occasion (3000), Localisation France (FR), Marché Français EBAY_FR
+        const url = `https://api.ebay.com/buy/browse/v1/item_summary/search?q=${encodeURIComponent(keyword)}&category_ids=${categoryId}&filter=conditionIds:{3000},itemLocationCountry:FR&limit=3`;
         const res = await fetch(url, { 
           headers: { 
             'Authorization': `Bearer ${token}`,
-            'X-EBAY-C-MARKETPLACE-ID': 'EBAY_FR'
+            'X-EBAY-C-MARKETPLACE-ID': 'EBAY_FR',
+            'X-EBAY-C-ENDUSERCTX': 'contextualLocation=country%3DFR'
           } 
         });
         const json = await res.json();
@@ -51,11 +52,8 @@ export async function onRequestPost(context) {
           const shippingPrice = item.deliveryOptions && item.deliveryOptions[0].shippingCost ? parseFloat(item.deliveryOptions[0].shippingCost.value) : 0;
           const totalEbayPrice = Math.round(itemPrice + shippingPrice);
 
-          // Nettoyage propre du titre (fini les ... moches)
-          let cleanTitle = item.title;
-          if (cleanTitle.length > 40) {
-            cleanTitle = cleanTitle.substring(0, 38) + '...';
-          }
+          // CONSERVATION DU TITRE EN ENTIER (SANS LES TROIS PETITS POINTS (...) BLOQUANTS)
+          let cleanTitle = item.title || fallbackName;
 
           return {
             name: cleanTitle,
@@ -130,10 +128,10 @@ export async function onRequestPost(context) {
     }
 
     if (data.accessories) {
-      elements.push({ type: 'Pack Accessoires', name: 'Écran 24" + Clavier / Souris', price: 65, state: 'Occasion (France)', source: 'eBay', link: 'https://www.ebay.fr/sch/i.html?_nkw=ecran+pc+clavier+souris&LH_ItemCondition=3000&_salic=71' });
+      elements.push({ type: 'Pack Accessoires', name: 'Écran 24" + Clavier / Souris d\'occasion', price: 65, state: 'Occasion (France)', source: 'eBay', link: 'https://www.ebay.fr/sch/i.html?_nkw=ecran+pc+clavier+souris&LH_ItemCondition=3000&_salic=71' });
     }
     if (data.winKey) {
-      elements.push({ type: 'Logiciel', name: 'Clé Windows 11 Pro', price: 10, state: 'Dématérialisé', source: 'Partenaire', link: 'https://www.ebay.fr/sch/i.html?_nkw=cle+windows+11+pro' });
+      elements.push({ type: 'Logiciel', name: 'Licence Windows 11 Pro officielle', price: 10, state: 'Dématérialisé', source: 'Partenaire', link: 'https://www.ebay.fr/sch/i.html?_nkw=cle+windows+11+pro' });
     }
 
     const totalCalculated = elements.reduce((acc, part) => acc + part.price, 0);
